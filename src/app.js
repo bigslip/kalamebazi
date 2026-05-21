@@ -6,14 +6,17 @@ import {
   createShareText,
   getDailySolution,
   getKeyboardStatuses,
-  normalizeWord,
 } from "./game.js";
-import { WORD_BANKS } from "./words.js";
+import { WORD_BANKS as EN_WORD_BANKS } from "./words.js";
+import { LANGUAGES } from "./languages.js";
+
+const LANG_KEY = "wordly:lang";
 
 const STORAGE_KEYS = {
   settings: "wordly:settings",
-  stats: "wordly:stats",
-  practice: "wordly:practice",
+  stats: (code) => `wordly:${code}:stats`,
+  practice: (code) => `wordly:${code}:practice`,
+  daily: (code, dateKey) => `wordly:${code}:daily:${dateKey}`,
 };
 
 const DEFAULT_SETTINGS = {
@@ -32,15 +35,14 @@ const DEFAULT_STATS = {
   lastCompletedDate: null,
 };
 
-const KEYBOARD_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
-if (!WORD_BANKS[5]?.guesses || !WORD_BANKS[5]?.solutions) {
-  throw new Error("Word bank for length 5 failed to load");
-}
-const validGuesses = new Set([...WORD_BANKS[5].guesses, ...WORD_BANKS[5].solutions]);
+let langCode = loadJson(LANG_KEY, { code: "en" }).code;
+let lang = LANGUAGES[langCode] || LANGUAGES.en;
+let wordBanks = null;
+let validGuesses = null;
 
 let settings = loadJson(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
-let stats = loadJson(STORAGE_KEYS.stats, DEFAULT_STATS);
-let game = loadGameForMode(settings.mode);
+let stats = loadJson(STORAGE_KEYS.stats(langCode), DEFAULT_STATS);
+let game = null;
 let currentInput = "";
 let toastTimer = null;
 let timerId = null;
@@ -62,22 +64,38 @@ const elements = {
   themeButton: document.querySelector("#themeButton"),
   statsButton: document.querySelector("#statsButton"),
   howToButton: document.querySelector("#howToButton"),
+  langButton: document.querySelector("#langButton"),
   statsModal: document.querySelector("#statsModal"),
   howToModal: document.querySelector("#howToModal"),
+  howToTitle: document.querySelector("#howToTitle"),
+  statsTitle: document.querySelector("#statsTitle"),
+  howToBody: document.querySelector("#howToBody"),
   statsGrid: document.querySelector("#statsGrid"),
   distribution: document.querySelector("#distribution"),
+  distributionTitle: document.querySelector("#distributionTitle"),
   postGameActions: document.querySelector("#postGameActions"),
   shareButton: document.querySelector("#shareButton"),
   newPracticeButton: document.querySelector("#newPracticeButton"),
   confettiCanvas: document.querySelector("#confettiCanvas"),
+  hardModeSpan: document.querySelector("#hardModeSpan"),
+  closeHowTo: document.querySelector("#howToModal [data-close-modal]"),
+  closeStats: document.querySelector("#statsModal [data-close-modal]"),
+  brandTitle: document.querySelector("#brandTitle"),
 };
 
 initialize();
 
-function initialize() {
+async function initialize() {
   document.documentElement.dataset.theme = settings.theme;
-  elements.hardModeToggle.checked = settings.hardMode;
+  document.documentElement.lang = lang.htmlLang;
+  document.documentElement.dir = lang.dir;
 
+  wordBanks = await loadWordBanks(lang);
+  validGuesses = buildValidGuesses(wordBanks);
+  game = loadGameForMode(settings.mode);
+
+  elements.hardModeToggle.checked = settings.hardMode;
+  renderUI();
   render();
   startTimer();
 
@@ -91,6 +109,7 @@ function initialize() {
   elements.howToButton.addEventListener("click", () => elements.howToModal.showModal());
   elements.shareButton.addEventListener("click", shareResult);
   elements.newPracticeButton.addEventListener("click", startPracticeGame);
+  elements.langButton.addEventListener("click", handleLangSwitch);
 
   document.querySelectorAll("[data-close-modal]").forEach((button) => {
     button.addEventListener("click", () => button.closest("dialog")?.close());
@@ -99,18 +118,98 @@ function initialize() {
   window.addEventListener("beforeunload", () => window.clearInterval(timerId));
 }
 
+async function loadWordBanks(langConfig) {
+  if (!langConfig.wordBankModule) {
+    return EN_WORD_BANKS;
+  }
+  const module = await import(langConfig.wordBankModule);
+  return module.WORD_BANKS;
+}
+
+function buildValidGuesses(banks) {
+  if (!banks[5]?.guesses || !banks[5]?.solutions) {
+    throw new Error("Word bank for length 5 failed to load");
+  }
+  return new Set([...banks[5].guesses, ...banks[5].solutions]);
+}
+
+async function handleLangSwitch() {
+  const codes = Object.keys(LANGUAGES);
+  const nextIndex = (codes.indexOf(langCode) + 1) % codes.length;
+  await switchLanguage(codes[nextIndex]);
+}
+
+async function switchLanguage(code) {
+  elements.langButton.disabled = true;
+  langCode = code;
+  lang = LANGUAGES[code] || LANGUAGES.en;
+  saveJson(LANG_KEY, { code });
+
+  document.documentElement.lang = lang.htmlLang;
+  document.documentElement.dir = lang.dir;
+
+  wordBanks = await loadWordBanks(lang);
+  validGuesses = buildValidGuesses(wordBanks);
+
+  stats = loadJson(STORAGE_KEYS.stats(code), DEFAULT_STATS);
+  game = loadGameForMode(settings.mode);
+  currentInput = "";
+
+  loadPersianFont(code);
+  renderUI();
+  render();
+  elements.langButton.disabled = false;
+}
+
+function loadPersianFont(code) {
+  if (code !== "fa" || document.querySelector("#persian-font")) return;
+  const link = document.createElement("link");
+  link.id = "persian-font";
+  link.rel = "stylesheet";
+  link.href = "https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;800&display=swap";
+  document.head.appendChild(link);
+}
+
+function renderUI() {
+  const ui = lang.ui;
+  if (elements.brandTitle) elements.brandTitle.textContent = ui.title;
+  if (elements.howToTitle) elements.howToTitle.textContent = ui.howToTitle;
+  if (elements.statsTitle) elements.statsTitle.textContent = ui.statsTitle;
+  if (elements.howToBody) elements.howToBody.innerHTML = ui.howToBody;
+  if (elements.distributionTitle) elements.distributionTitle.textContent = ui.guessDistribution;
+  if (elements.shareButton) elements.shareButton.textContent = ui.shareButton;
+  if (elements.newPracticeButton) elements.newPracticeButton.textContent = ui.newPracticeButton;
+  if (elements.hardModeSpan) elements.hardModeSpan.textContent = ui.hardModeLabel;
+  if (elements.howToButton) elements.howToButton.setAttribute("aria-label", ui.ariaHowToButton);
+  if (elements.statsButton) elements.statsButton.setAttribute("aria-label", ui.ariaStatsButton);
+  if (elements.langButton) {
+    elements.langButton.setAttribute("aria-label", ui.ariaLangButton);
+    const span = elements.langButton.querySelector("span");
+    if (span) span.textContent = ui.langButtonLabel;
+  }
+  if (elements.themeButton) {
+    const isDark = settings.theme === "dark";
+    elements.themeButton.setAttribute("aria-label", isDark ? ui.ariaToggleLightMode : ui.ariaToggleDarkMode);
+  }
+  if (elements.board) elements.board.setAttribute("aria-label", ui.ariaBoard);
+  if (elements.keyboard) elements.keyboard.setAttribute("aria-label", ui.ariaKeyboard);
+  if (elements.dailyModeButton) elements.dailyModeButton.textContent = ui.modeDaily;
+  if (elements.practiceModeButton) elements.practiceModeButton.textContent = ui.modePractice;
+  if (elements.closeHowTo) elements.closeHowTo.setAttribute("aria-label", ui.closeHowTo);
+  if (elements.closeStats) elements.closeStats.setAttribute("aria-label", ui.closeStats);
+}
+
 function loadGameForMode(mode) {
   if (mode === "practice") {
-    const saved = loadJson(STORAGE_KEYS.practice, null);
+    const saved = loadJson(STORAGE_KEYS.practice(langCode), null);
     if (saved?.solution && saved.status === "playing") {
       return saved;
     }
-
     return createPracticeGame();
   }
 
-  const daily = getDailySolution(new Date(), WORD_LENGTH);
-  const storageKey = getDailyStorageKey(daily.dateKey);
+  const daily = getDailySolution(new Date(), WORD_LENGTH, wordBanks, lang.epoch);
+  const storageKey = STORAGE_KEYS.daily(langCode, daily.dateKey);
   const saved = loadJson(storageKey, null);
 
   if (saved?.solution && saved.dateKey === daily.dateKey) {
@@ -130,7 +229,8 @@ function loadGameForMode(mode) {
 }
 
 function createPracticeGame() {
-  const solution = WORD_BANKS[5].solutions[Math.floor(Math.random() * WORD_BANKS[5].solutions.length)];
+  const solutions = wordBanks[5].solutions;
+  const solution = solutions[Math.floor(Math.random() * solutions.length)];
   return {
     ...createInitialGame({
       solution,
@@ -158,7 +258,7 @@ function handlePhysicalKeyboard(event) {
     return;
   }
 
-  if (/^[a-zA-Z]$/.test(event.key)) {
+  if (lang.validateChar(event.key)) {
     event.preventDefault();
     addLetter(event.key);
   }
@@ -166,9 +266,7 @@ function handlePhysicalKeyboard(event) {
 
 function handleKeyboardClick(event) {
   const button = event.target.closest("button[data-key]");
-  if (!button) {
-    return;
-  }
+  if (!button) return;
 
   const key = button.dataset.key;
   if (key === "Enter") {
@@ -181,38 +279,34 @@ function handleKeyboardClick(event) {
 }
 
 function addLetter(letter) {
-  if (game.status !== "playing" || currentInput.length >= WORD_LENGTH) {
+  if (game.status !== "playing" || [...currentInput].length >= WORD_LENGTH) {
     return;
   }
-
-  currentInput += letter.toLowerCase();
+  currentInput += lang.normalizeInput(letter);
   renderBoard();
 }
 
 function removeLetter() {
-  if (game.status !== "playing") {
-    return;
-  }
-
-  currentInput = currentInput.slice(0, -1);
+  if (game.status !== "playing") return;
+  const chars = [...currentInput];
+  chars.pop();
+  currentInput = chars.join("");
   renderBoard();
 }
 
 function submitGuess() {
-  if (game.status !== "playing") {
+  if (game.status !== "playing") return;
+
+  if ([...currentInput].length < WORD_LENGTH) {
+    rejectGuess(lang.ui.notEnoughLetters);
     return;
   }
 
-  if (currentInput.length < WORD_LENGTH) {
-    rejectGuess("Not enough letters");
-    return;
-  }
-
-  const guess = normalizeWord(currentInput);
+  const guess = lang.normalizeInput(currentInput);
   const outcome = applyGuess(game, guess, { validGuesses });
 
   if (outcome.error) {
-    rejectGuess(outcome.error);
+    rejectGuess(getErrorMessage(outcome.error));
     return;
   }
 
@@ -233,6 +327,19 @@ function submitGuess() {
   }, 1800);
 }
 
+function getErrorMessage(error) {
+  const ui = lang.ui;
+  switch (error.code) {
+    case "ERR_TOO_SHORT": return ui.notEnoughLetters;
+    case "ERR_NOT_IN_LIST": return ui.notInWordList;
+    case "ERR_MISSING_CORRECT":
+      return ui.hardModeCorrect(lang.ordinals[error.position] || String(error.position + 1), error.letter);
+    case "ERR_MISSING_LETTER":
+      return ui.hardModeMustContain(error.letter);
+    default: return ui.notInWordList;
+  }
+}
+
 function rejectGuess(message) {
   shakeRow = game.guesses.length;
   showToast(message);
@@ -245,11 +352,12 @@ function rejectGuess(message) {
 }
 
 function finishGame(status) {
+  const display = [...game.solution].map(lang.charToDisplay).join("");
   if (status === "won") {
-    showToast(`Correct: ${game.solution.toUpperCase()}`);
+    showToast(lang.ui.correct(display));
     launchConfetti();
   } else {
-    showToast(`The word was ${game.solution.toUpperCase()}`);
+    showToast(lang.ui.theWordWas(display));
   }
 
   recordDailyStats();
@@ -287,13 +395,11 @@ function recordDailyStats() {
   }
 
   game = { ...game, recorded: true };
-  saveJson(STORAGE_KEYS.stats, stats);
+  saveJson(STORAGE_KEYS.stats(langCode), stats);
 }
 
 function switchMode(mode) {
-  if (settings.mode === mode) {
-    return;
-  }
+  if (settings.mode === mode) return;
 
   settings = { ...settings, mode };
   saveJson(STORAGE_KEYS.settings, settings);
@@ -311,7 +417,7 @@ function handleHardModeChange() {
     saveCurrentGame();
   } else {
     elements.hardModeToggle.checked = game.hardMode;
-    showToast("Hard mode can only change before a game starts");
+    showToast(lang.ui.hardModeChangeWarning);
   }
 
   render();
@@ -320,7 +426,11 @@ function handleHardModeChange() {
 function toggleTheme() {
   settings = { ...settings, theme: settings.theme === "dark" ? "light" : "dark" };
   document.documentElement.dataset.theme = settings.theme;
-  elements.themeButton.setAttribute("aria-label", `Toggle ${settings.theme === "dark" ? "light" : "dark"} mode`);
+  const ui = lang.ui;
+  elements.themeButton.setAttribute(
+    "aria-label",
+    settings.theme === "dark" ? ui.ariaToggleLightMode : ui.ariaToggleDarkMode,
+  );
   saveJson(STORAGE_KEYS.settings, settings);
 }
 
@@ -341,24 +451,22 @@ function render() {
 
 function renderHeader() {
   const isDaily = game.mode === "daily";
+  const ui = lang.ui;
   elements.dailyModeButton.classList.toggle("is-active", isDaily);
   elements.practiceModeButton.classList.toggle("is-active", !isDaily);
-  elements.modeLabel.textContent = isDaily ? "Daily" : "Practice";
-  elements.puzzleLabel.textContent = isDaily ? `Puzzle #${game.puzzleNumber}` : "Random practice";
+  elements.modeLabel.textContent = isDaily ? ui.modeDaily : ui.modePractice;
+  elements.puzzleLabel.textContent = isDaily ? ui.puzzleLabel(game.puzzleNumber) : ui.puzzlePracticeLabel;
   elements.gameTitle.textContent = getTitleText();
   elements.hardModeToggle.checked = game.hardMode;
 }
 
 function getTitleText() {
-  if (game.status === "won") {
-    return `Answer: ${game.solution.toUpperCase()}`;
+  const ui = lang.ui;
+  if (game.status === "won" || game.status === "lost") {
+    const display = [...game.solution].map(lang.charToDisplay).join("");
+    return ui.titleAnswer(display);
   }
-
-  if (game.status === "lost") {
-    return `Answer: ${game.solution.toUpperCase()}`;
-  }
-
-  return game.mode === "daily" ? "Guess today's word" : "Practice round";
+  return game.mode === "daily" ? ui.titleGuessToday : ui.titlePractice;
 }
 
 function renderBoard() {
@@ -367,7 +475,7 @@ function renderBoard() {
 
   for (let rowIndex = 0; rowIndex < ATTEMPT_LIMIT; rowIndex += 1) {
     const submitted = game.guesses[rowIndex];
-    const letters = submitted ? submitted.word.split("") : getDraftLetters(rowIndex, activeRow);
+    const letters = submitted ? [...submitted.word] : getDraftLetters(rowIndex, activeRow);
     const statuses = submitted ? submitted.result : [];
     const rowClasses = ["board-row"];
 
@@ -394,9 +502,10 @@ function renderTile({ letter, status, rowIndex, tileIndex }) {
   if (letter) classes.push("is-filled");
   if (status) classes.push(status);
 
+  const display = letter ? lang.charToDisplay(letter) : "";
   const label = status
-    ? `Row ${rowIndex + 1}, tile ${tileIndex + 1}, ${letter.toUpperCase()}, ${status}`
-    : `Row ${rowIndex + 1}, tile ${tileIndex + 1}${letter ? `, ${letter.toUpperCase()}` : ", empty"}`;
+    ? lang.ui.tileLabel(rowIndex + 1, tileIndex + 1, display, status)
+    : lang.ui.emptyTileLabel(rowIndex + 1, tileIndex + 1, display);
 
   return `
     <div
@@ -404,24 +513,24 @@ function renderTile({ letter, status, rowIndex, tileIndex }) {
       role="gridcell"
       aria-label="${label}"
       style="--tile-delay: ${tileIndex * 120}ms"
-    >${letter.toUpperCase()}</div>
+    >${display}</div>
   `;
 }
 
 function getDraftLetters(rowIndex, activeRow) {
   if (game.status === "playing" && rowIndex === activeRow) {
-    return currentInput.split("");
+    return [...currentInput];
   }
-
   return [];
 }
 
 function renderKeyboard() {
   const statuses = getKeyboardStatuses(game.guesses);
-  const rows = KEYBOARD_ROWS.map((row, rowIndex) => {
-    const keys = row.split("").map((letter) => renderKey(letter, statuses[letter])).join("");
-    const enter = rowIndex === 2 ? renderKey("Enter", null, "wide") : "";
-    const backspace = rowIndex === 2 ? renderKey("Backspace", null, "wide") : "";
+  const rows = lang.keyboardRows.map((row, rowIndex) => {
+    const isLastRow = rowIndex === lang.keyboardRows.length - 1;
+    const keys = [...row].map((letter) => renderKey(letter, statuses[letter])).join("");
+    const enter = isLastRow ? renderKey("Enter", null, "wide") : "";
+    const backspace = isLastRow ? renderKey("Backspace", null, "wide") : "";
     return `<div class="keyboard-row">${enter}${keys}${backspace}</div>`;
   });
 
@@ -429,14 +538,23 @@ function renderKeyboard() {
 }
 
 function renderKey(key, status, size = "") {
-  const label = key === "Backspace" ? "DEL" : key;
+  const isBackspace = key === "Backspace";
+  const isEnter = key === "Enter";
+  let label;
+  if (lang.code === "fa") {
+    label = isBackspace ? "←" : isEnter ? "↵" : key;
+  } else {
+    label = isBackspace ? "DEL" : key;
+  }
   const classes = ["key"];
   if (status) classes.push(status);
   if (size) classes.push(size);
 
+  const displayLabel = (isBackspace || isEnter) ? label : lang.charToDisplay(key);
+
   return `
     <button class="${classes.join(" ")}" type="button" data-key="${key}" aria-label="${key}">
-      ${label.toUpperCase()}
+      ${displayLabel}
     </button>
   `;
 }
@@ -453,14 +571,15 @@ function openStats() {
 }
 
 function renderStats() {
+  const ui = lang.ui;
   const winRate = stats.played ? Math.round((stats.wins / stats.played) * 100) : 0;
   const averageSeconds = stats.played ? Math.round(stats.totalSeconds / stats.played) : 0;
   const metrics = [
-    ["Played", stats.played],
-    ["Win rate", `${winRate}%`],
-    ["Current", stats.currentStreak],
-    ["Max", stats.maxStreak],
-    ["Avg time", formatTime(averageSeconds)],
+    [ui.statPlayed, stats.played],
+    [ui.statWinRate, `${winRate}%`],
+    [ui.statCurrent, stats.currentStreak],
+    [ui.statMax, stats.maxStreak],
+    [ui.statAvgTime, formatTime(averageSeconds)],
   ];
 
   elements.statsGrid.innerHTML = metrics.map(([label, value]) => `
@@ -482,14 +601,14 @@ function renderStats() {
 }
 
 async function shareResult() {
-  const text = createShareText(game);
+  const text = createShareText(game, lang.shareTitle);
 
   try {
     await navigator.clipboard.writeText(text);
-    showToast("Result copied");
+    showToast(lang.ui.resultCopied);
   } catch {
     fallbackCopy(text);
-    showToast("Result selected");
+    showToast(lang.ui.resultSelected);
   }
 }
 
@@ -503,7 +622,7 @@ function fallbackCopy(text) {
   try {
     document.execCommand("copy");
   } catch {
-    // execCommand unavailable; "Result selected" toast signals user to copy manually
+    // execCommand unavailable; toast signals user to copy manually
   }
   textarea.remove();
 }
@@ -589,15 +708,10 @@ function launchConfetti() {
 
 function saveCurrentGame() {
   if (game.mode === "practice") {
-    saveJson(STORAGE_KEYS.practice, game);
+    saveJson(STORAGE_KEYS.practice(langCode), game);
     return;
   }
-
-  saveJson(getDailyStorageKey(game.dateKey), game);
-}
-
-function getDailyStorageKey(dateKey) {
-  return `wordly:daily:${dateKey}`;
+  saveJson(STORAGE_KEYS.daily(langCode, game.dateKey), game);
 }
 
 function getAdjacentDateKey(dateKey, offsetDays) {
@@ -619,6 +733,6 @@ function saveJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    showToast("Failed to save progress");
+    showToast(lang.ui.saveFailed);
   }
 }

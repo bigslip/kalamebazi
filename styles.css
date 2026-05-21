@@ -561,6 +561,31 @@ input:focus-visible {
   }
 }
 
+/* Persian (RTL) overrides */
+:root[lang="fa"] {
+  font-family: "Vazirmatn", "Tahoma", "Arial Unicode MS", system-ui, sans-serif;
+}
+
+[dir="rtl"] .tile,
+[dir="rtl"] .key {
+  text-transform: none;
+}
+
+[dir="rtl"] .keyboard-row {
+  flex-direction: row-reverse;
+}
+
+[dir="rtl"] .bar {
+  padding-right: 0;
+  padding-left: 8px;
+  justify-content: start;
+}
+
+[dir="rtl"] .brand-block h1 {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

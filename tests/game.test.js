@@ -55,7 +55,7 @@ test("rejects invalid guesses without consuming an attempt", () => {
     validGuesses: new Set(["crane", "slate"]),
   });
 
-  assert.equal(result.error, "Not in word list");
+  assert.equal(result.error?.code, "ERR_NOT_IN_LIST");
   assert.equal(result.state.guesses.length, 0);
   assert.equal(result.state.status, "playing");
 });
@@ -119,8 +119,8 @@ test("hard mode requires revealed greens and yellows", () => {
     validGuesses: new Set(["cared", "spore", "crept"]),
   }).state;
 
-  assert.equal(validateHardMode(state, "spore"), "1st letter must be C");
-  assert.equal(validateHardMode(state, "crept"), "Guess must contain A");
+  assert.deepEqual(validateHardMode(state, "spore"), { code: "ERR_MISSING_CORRECT", position: 0, letter: "c" });
+  assert.deepEqual(validateHardMode(state, "crept"), { code: "ERR_MISSING_LETTER", letter: "a" });
 });
 
 test("share text hides letters and includes puzzle metadata", () => {
@@ -159,7 +159,7 @@ test("scoreGuess returns all absent when no letters match", () => {
 test("applyGuess rejects guess not in validGuesses without consuming attempt", () => {
   const state = createInitialGame({ solution: "crane", mode: "daily", hardMode: false });
   const outcome = applyGuess(state, "zzzzz", { validGuesses: new Set(["crane"]) });
-  assert.equal(outcome.error, "Not in word list");
+  assert.equal(outcome.error?.code, "ERR_NOT_IN_LIST");
   assert.equal(outcome.state.guesses.length, 0);
 });
 

@@ -21,18 +21,18 @@ export function getDateKey(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-export function getPuzzleNumber(date = new Date()) {
+export function getPuzzleNumber(date = new Date(), epoch = GAME_EPOCH) {
   const today = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-  return Math.floor((today - GAME_EPOCH) / 86_400_000) + 1;
+  return Math.floor((today - epoch) / 86_400_000) + 1;
 }
 
-export function getDailySolution(date = new Date(), wordLength = WORD_LENGTH, wordBanks = WORD_BANKS) {
+export function getDailySolution(date = new Date(), wordLength = WORD_LENGTH, wordBanks = WORD_BANKS, epoch = GAME_EPOCH) {
   const bank = wordBanks[wordLength];
   if (!bank?.solutions?.length) {
     throw new Error(`No solution bank for ${wordLength}-letter words`);
   }
 
-  const puzzleNumber = getPuzzleNumber(date);
+  const puzzleNumber = getPuzzleNumber(date, epoch);
   const index = modulo(puzzleNumber - 1, bank.solutions.length);
 
   return {
@@ -101,16 +101,16 @@ export function scoreGuess(secret, guess) {
 
 export function applyGuess(state, rawGuess, { validGuesses = new Set(), now = Date.now() } = {}) {
   if (!state || state.status !== "playing") {
-    return { state, result: null, error: "Game is already over" };
+    return { state, result: null, error: { code: "ERR_GAME_OVER" } };
   }
 
   const guess = normalizeWord(rawGuess);
   if (guess.length !== WORD_LENGTH) {
-    return { state, result: null, error: "Not enough letters" };
+    return { state, result: null, error: { code: "ERR_TOO_SHORT" } };
   }
 
   if (!validGuesses.has(guess)) {
-    return { state, result: null, error: "Not in word list" };
+    return { state, result: null, error: { code: "ERR_NOT_IN_LIST" } };
   }
 
   const hardModeError = state.hardMode ? validateHardMode(state, guess) : null;
@@ -158,13 +158,13 @@ export function validateHardMode(state, rawGuess) {
   for (let index = 0; index < requiredByPosition.length; index += 1) {
     const required = requiredByPosition[index];
     if (required && guess[index] !== required) {
-      return `${ordinal(index + 1)} letter must be ${required.toUpperCase()}`;
+      return { code: "ERR_MISSING_CORRECT", position: index, letter: required };
     }
   }
 
   for (const [letter, count] of requiredCounts) {
     if (countLetters(guess, letter) < count) {
-      return `Guess must contain ${letter.toUpperCase()}`;
+      return { code: "ERR_MISSING_LETTER", letter };
     }
   }
 
@@ -188,10 +188,10 @@ export function getKeyboardStatuses(guesses) {
   }, {});
 }
 
-export function createShareText(state) {
+export function createShareText(state, shareTitle = "Wordly") {
   const attemptText = state.status === "won" ? `${state.guesses.length}/${ATTEMPT_LIMIT}` : `X/${ATTEMPT_LIMIT}`;
   const hardModeText = state.hardMode ? "*" : "";
-  const titleParts = ["Wordly"];
+  const titleParts = [shareTitle];
 
   if (state.puzzleNumber) {
     titleParts.push(String(state.puzzleNumber));
@@ -231,11 +231,6 @@ function countRevealedLetters(guess, letter) {
 
 function countLetters(word, letter) {
   return word.split("").filter((candidate) => candidate === letter).length;
-}
-
-function ordinal(number) {
-  const names = ["1st", "2nd", "3rd", "4th", "5th"];
-  return names[number - 1] || `${number}th`;
 }
 
 function modulo(value, length) {
