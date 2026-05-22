@@ -75,7 +75,7 @@ export function renderResult({ status, guesses, firstName, word }) {
  * @returns {string}
  */
 export function renderRoomStatus(members) {
-  const statusOrder = { won: 0, playing: 1, lost: 2 };
+  const statusOrder = { won: 0, playing: 1, lost: 2, abandoned: 2 };
 
   const sorted = [...members].sort((a, b) => {
     const orderDiff = (statusOrder[a.status] ?? 99) - (statusOrder[b.status] ?? 99);
@@ -95,6 +95,9 @@ export function renderRoomStatus(members) {
     }
     if (status === 'playing') {
       return `⏳ ${firstName} — ${guessCount} guess${guessCount === 1 ? '' : 'es'} so far`;
+    }
+    if (status === 'abandoned') {
+      return `🚪 ${firstName} — abandoned`;
     }
     // lost
     return `❌ ${firstName} — lost`;

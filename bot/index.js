@@ -28,6 +28,7 @@ validGuessesCache.fa = buildValidGuessesSet(wordBanksCache.fa);
 // ── Bot instance ────────────────────────────────────────────────────────────
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
+const botInfo = await bot.telegram.getMe();
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -190,7 +191,6 @@ bot.command('newgame', dmOnly, async (ctx) => {
   }
 
   const room = createRoom(db, { creatorId: ctx.from.id, language, hardMode });
-  const botInfo = await bot.telegram.getMe();
   const inviteLink = `t.me/${botInfo.username}?start=room_${room.code}`;
   const languageLabel = language === 'fa' ? 'Persian 🇮🇷' : 'English 🇬🇧';
   const hardLabel = hardMode ? ' · Hard mode 🔥' : '';
@@ -288,6 +288,17 @@ bot.command('abandon', dmOnly, async (ctx) => {
         finishedAt: Date.now(),
       });
     }
+    const members = getRoomMembers(db, activeRoom.id);
+    for (const member of members) {
+      if (member.user_id === ctx.from.id) continue;
+      try {
+        await bot.telegram.sendMessage(
+          member.user_id,
+          `🚪 *${ctx.from.first_name}* abandoned the game.`,
+          { parse_mode: 'Markdown' }
+        );
+      } catch {}
+    }
     await ctx.reply(
       `You abandoned the game. The word was *${activeRoom.word.toUpperCase()}*.`,
       { parse_mode: 'Markdown' }
@@ -297,18 +308,43 @@ bot.command('abandon', dmOnly, async (ctx) => {
   }
 
   // Check for waiting room
-  const waitingRoom = db
-    .prepare(
-      "SELECT r.* FROM rooms r JOIN room_members rm ON rm.room_id = r.id WHERE rm.user_id = ? AND r.status = 'waiting' ORDER BY r.created_at DESC LIMIT 1"
-    )
-    .get(ctx.from.id);
+  const waitingRoom = db.prepare(`
+    SELECT r.* FROM rooms r JOIN room_members rm ON rm.room_id = r.id
+    WHERE rm.user_id = ? AND r.status = 'waiting' LIMIT 1
+  `).get(ctx.from.id);
 
-  if (waitingRoom) {
+  if (!waitingRoom) return ctx.reply("You're not in any room.");
+
+  const waitingMembers = getRoomMembers(db, waitingRoom.id);
+
+  if (isRoomCreator(db, waitingRoom.id, ctx.from.id)) {
+    // Cancel the room entirely
+    db.prepare("UPDATE rooms SET status = 'finished' WHERE id = ?").run(waitingRoom.id);
+    // Notify all other members
+    for (const member of waitingMembers) {
+      if (member.user_id === ctx.from.id) continue;
+      try {
+        await bot.telegram.sendMessage(
+          member.user_id,
+          `❌ Room was cancelled by the creator.`,
+          { parse_mode: 'Markdown' }
+        );
+      } catch {}
+    }
+    return ctx.reply('You cancelled the room.');
+  } else {
+    // Non-creator leaves
     db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(waitingRoom.id, ctx.from.id);
-    return ctx.reply('Left the waiting room.', { parse_mode: 'Markdown' });
+    // Notify creator
+    try {
+      await bot.telegram.sendMessage(
+        waitingRoom.creator_id,
+        `🚪 *${ctx.from.first_name}* left the waiting room.`,
+        { parse_mode: 'Markdown' }
+      );
+    } catch {}
+    return ctx.reply('Left the waiting room.');
   }
-
-  return ctx.reply("You're not in any room.", { parse_mode: 'Markdown' });
 });
 
 // ── Text message handler ─────────────────────────────────────────────────────
@@ -317,75 +353,80 @@ bot.on('text', dmOnly, async (ctx) => {
   // Skip commands
   if (ctx.message.text.startsWith('/')) return;
 
-  const room = getActiveRoomForUser(db, ctx.from.id);
-  if (!room) {
-    return ctx.reply("Not in an active game.", { parse_mode: 'Markdown' });
-  }
-
-  const session = getGameSession(db, room.id, ctx.from.id);
-  if (!session || session.status !== 'playing') return;
-
-  // Normalize guess based on language
-  let guessWord = ctx.message.text.trim();
-  if (room.language === 'fa') {
-    guessWord = normalizePersian(guessWord);
-  } else {
-    guessWord = guessWord.toLowerCase();
-  }
-
-  // Validate length (use spread to handle multi-byte/Unicode chars)
-  if ([...guessWord].length !== 5) {
-    return ctx.reply('Please enter a 5-letter word.', { parse_mode: 'Markdown' });
-  }
-
-  const validGuesses = validGuessesCache[room.language];
-  const guessResult = processGuess(db, session.id, guessWord, room.word, validGuesses, !!room.hard_mode);
-
-  // Handle errors
-  if (guessResult.error) {
-    if (guessResult.error === 'not_in_word_list') {
-      return ctx.reply('❌ Not in word list.', { parse_mode: 'Markdown' });
+  try {
+    const room = getActiveRoomForUser(db, ctx.from.id);
+    if (!room) {
+      return ctx.reply("Not in an active game.", { parse_mode: 'Markdown' });
     }
-    // Hard mode: must use a correct letter in the same position
-    if (guessResult.error === 'ERR_MISSING_CORRECT') {
-      const detail = guessResult.detail;
-      const pos = detail.position + 1;
-      const letter = detail.letter.toUpperCase();
-      return ctx.reply(
-        `🔒 Hard mode: letter *${letter}* must be in position ${pos}.`,
+
+    const session = getGameSession(db, room.id, ctx.from.id);
+    if (!session || session.status !== 'playing') return;
+
+    // Normalize guess based on language
+    let guessWord = ctx.message.text.trim();
+    if (room.language === 'fa') {
+      guessWord = normalizePersian(guessWord);
+    } else {
+      guessWord = guessWord.toLowerCase();
+    }
+
+    // Validate length (use spread to handle multi-byte/Unicode chars)
+    if ([...guessWord].length !== 5) {
+      return ctx.reply('Please enter a 5-letter word.', { parse_mode: 'Markdown' });
+    }
+
+    const validGuesses = validGuessesCache[room.language];
+    const guessResult = processGuess(db, session.id, guessWord, room.word, validGuesses, !!room.hard_mode);
+
+    // Handle errors
+    if (guessResult.error) {
+      if (guessResult.error === 'not_in_word_list') {
+        return ctx.reply('❌ Not in word list.', { parse_mode: 'Markdown' });
+      }
+      // Hard mode: must use a correct letter in the same position
+      if (guessResult.error === 'ERR_MISSING_CORRECT') {
+        const detail = guessResult.detail;
+        const pos = detail.position + 1;
+        const letter = detail.letter.toUpperCase();
+        return ctx.reply(
+          `🔒 Hard mode: letter *${letter}* must be in position ${pos}.`,
+          { parse_mode: 'Markdown' }
+        );
+      }
+      // Hard mode: must include a revealed letter
+      if (guessResult.error === 'ERR_MISSING_LETTER') {
+        const detail = guessResult.detail;
+        const letter = detail.letter.toUpperCase();
+        return ctx.reply(
+          `🔒 Hard mode: guess must include the letter *${letter}*.`,
+          { parse_mode: 'Markdown' }
+        );
+      }
+      return ctx.reply('❌ Invalid guess.', { parse_mode: 'Markdown' });
+    }
+
+    // Still playing — show board
+    if (guessResult.status === 'playing') {
+      return ctx.reply(renderBoard(guessResult.guesses, 6), { parse_mode: 'Markdown' });
+    }
+
+    // Game over (won or lost)
+    if (guessResult.status === 'won' || guessResult.status === 'lost') {
+      await ctx.reply(
+        renderResult({
+          status: guessResult.status,
+          guesses: guessResult.guesses,
+          firstName: ctx.from.first_name,
+          word: room.word,
+        }),
         { parse_mode: 'Markdown' }
       );
+      await notifyRoomOfFinish(room, ctx.from, guessResult.status, guessResult.guesses.length);
+      await checkRoomFinished(room.id);
     }
-    // Hard mode: must include a revealed letter
-    if (guessResult.error === 'ERR_MISSING_LETTER') {
-      const detail = guessResult.detail;
-      const letter = detail.letter.toUpperCase();
-      return ctx.reply(
-        `🔒 Hard mode: guess must include the letter *${letter}*.`,
-        { parse_mode: 'Markdown' }
-      );
-    }
-    return ctx.reply('❌ Invalid guess.', { parse_mode: 'Markdown' });
-  }
-
-  // Still playing — show board
-  if (guessResult.status === 'playing') {
-    return ctx.reply(renderBoard(guessResult.guesses, 6), { parse_mode: 'Markdown' });
-  }
-
-  // Game over (won or lost)
-  if (guessResult.status === 'won' || guessResult.status === 'lost') {
-    await ctx.reply(
-      renderResult({
-        status: guessResult.status,
-        guesses: guessResult.guesses,
-        firstName: ctx.from.first_name,
-        word: room.word,
-      }),
-      { parse_mode: 'Markdown' }
-    );
-    await notifyRoomOfFinish(room, ctx.from, guessResult.status, guessResult.guesses.length);
-    await checkRoomFinished(room.id);
+  } catch (err) {
+    console.error('Text handler error:', err);
+    await ctx.reply('Something went wrong. Please try again.');
   }
 });
 
