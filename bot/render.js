@@ -46,6 +46,10 @@ export function renderBoard(guesses, maxGuesses) {
  * @returns {string}
  */
 export function renderResult({ status, guesses, firstName, word }) {
+  if (status !== 'won' && status !== 'lost') {
+    throw new Error(`renderResult: unexpected status "${status}"`);
+  }
+
   const emojiBoard = guesses.map(({ result }) => resultToEmojis(result)).join('\n');
 
   if (status === 'won') {

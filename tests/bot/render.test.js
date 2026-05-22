@@ -24,7 +24,7 @@ test('renderBoard shows remaining guesses indicator', () => {
     { word: 'slate', result: ['absent', 'absent', 'absent', 'absent', 'absent'] },
   ];
   const text = renderBoard(guesses, 6);
-  assert.ok(text.includes('5'));
+  assert.ok(text.includes('5 remaining'));
 });
 
 test('renderBoard shows no remaining indicator when maxGuesses reached', () => {
@@ -75,4 +75,24 @@ test('renderRoomStatus sorts winners before playing before losers', () => {
   const carolPos = text.indexOf('Carol');
   assert.ok(alicePos < bobPos);
   assert.ok(bobPos < carolPos);
+});
+
+test('renderBoard with no guesses shows all remaining', () => {
+  const text = renderBoard([], 6);
+  assert.ok(text.includes('6 remaining'));
+});
+
+test('renderRoomStatus shows singular "guess" for guessCount of 1', () => {
+  const members = [
+    { firstName: 'Alice', status: 'won', guessCount: 1 },
+  ];
+  const text = renderRoomStatus(members);
+  assert.ok(text.includes('1 guess'));
+  assert.ok(!text.includes('1 guesses'));
+});
+
+test('renderResult lost includes emoji board', () => {
+  const guesses = [{ word: 'slate', result: ['absent','absent','absent','absent','absent'] }];
+  const text = renderResult({ status: 'lost', guesses, firstName: 'Bob', word: 'crane' });
+  assert.ok(text.includes('⬜'));
 });
