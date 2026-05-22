@@ -111,8 +111,13 @@ async function checkRoomFinished(roomId) {
   const allDone = sessions.every(s => s.status !== 'playing');
   if (!allDone) return;
 
-  updateRoom(db, roomId, { status: 'finished', finishedAt: Date.now() });
+  const result = db.prepare(
+    "UPDATE rooms SET status = 'finished', finished_at = ? WHERE id = ? AND status = 'playing'"
+  ).run(Date.now(), roomId);
 
+  if (result.changes === 0) return; // already finished by concurrent call
+
+  // Only reach here if we were first — send summary
   const room = getRoom(db, roomId);
   const members = getRoomMembers(db, roomId);
   const memberData = members.map(m => {
@@ -319,7 +324,7 @@ bot.command('abandon', dmOnly, async (ctx) => {
 
   if (isRoomCreator(db, waitingRoom.id, ctx.from.id)) {
     // Cancel the room entirely
-    db.prepare("UPDATE rooms SET status = 'finished' WHERE id = ?").run(waitingRoom.id);
+    updateRoom(db, waitingRoom.id, { status: 'finished', finishedAt: Date.now() });
     // Notify all other members
     for (const member of waitingMembers) {
       if (member.user_id === ctx.from.id) continue;
