@@ -33,16 +33,19 @@ function generateCode() {
  */
 export function createRoom(db, { creatorId, language, hardMode }) {
   let room;
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+  let attempts = 0;
+  while (attempts < MAX_RETRIES) {
     const code = generateCode();
-    if (!getRoomByCode(db, code)) {
+    attempts++;
+    try {
       room = insertRoom(db, { code, creatorId, language, hardMode });
       break;
+    } catch (err) {
+      if (!err.message.includes('UNIQUE constraint failed')) throw err;
+      // collision — retry
     }
   }
-  if (!room) {
-    throw new Error('Failed to generate a unique room code after maximum retries');
-  }
+  if (!room) throw new Error('Failed to generate unique room code after max retries');
   insertRoomMember(db, room.id, creatorId);
   return room;
 }
@@ -77,16 +80,23 @@ export function joinRoom(db, code, userId) {
  * @param {Record<string, { solutions: string[], guesses: string[] }>} wordBanks - Language-specific word banks.
  * @returns {Promise<{ success: boolean, word?: string, members?: object[], error?: string }>}
  */
-export async function startRoom(db, roomId, wordBanks) {
+export function startRoom(db, roomId, wordBanks) {
+  const room = getRoom(db, roomId);
+  if (!room) return { success: false, error: 'room_not_found' };
+  if (room.status !== 'waiting') return { success: false, error: 'already_started' };
+
   const members = getRoomMembers(db, roomId);
-  if (members.length < 2) {
-    return { success: false, error: 'not_enough_players' };
-  }
+  if (members.length < 2) return { success: false, error: 'not_enough_players' };
+
   const word = pickRandomWord(wordBanks);
-  updateRoom(db, roomId, { status: 'playing', word, startedAt: Date.now() });
-  for (const member of members) {
-    insertGameSession(db, { roomId, userId: member.user_id });
-  }
+
+  db.transaction(() => {
+    updateRoom(db, roomId, { status: 'playing', word, startedAt: Date.now() });
+    for (const member of members) {
+      insertGameSession(db, { roomId, userId: member.user_id });
+    }
+  })();
+
   return { success: true, word, members };
 }
 
@@ -99,12 +109,10 @@ export async function startRoom(db, roomId, wordBanks) {
 export function getActiveRoomForUser(db, userId) {
   return db.prepare(`
     SELECT r.* FROM rooms r
-    JOIN room_members rm ON rm.room_id = r.id
-    JOIN game_sessions gs ON gs.room_id = r.id AND gs.user_id = rm.user_id
-    WHERE rm.user_id = ?
-      AND r.status = 'playing'
-      AND gs.status = 'playing'
-  `).get(userId) ?? null;
+    JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = ?
+    JOIN game_sessions gs ON gs.room_id = r.id AND gs.user_id = ?
+    WHERE r.status = 'playing' AND gs.status = 'playing'
+  `).get(userId, userId) ?? null;
 }
 
 /**

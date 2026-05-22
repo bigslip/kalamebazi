@@ -100,3 +100,21 @@ test('isRoomCreator returns true for room creator only', () => {
   assert.equal(isRoomCreator(db, room.id, 1), true);
   assert.equal(isRoomCreator(db, room.id, 2), false);
 });
+
+test('startRoom returns already_started if room is already playing', async () => {
+  const db = setup();
+  const room = createRoom(db, { creatorId: 1, language: 'en', hardMode: false });
+  joinRoom(db, room.code, 2);
+  const banks = await loadWordBanks('en');
+  await startRoom(db, room.id, banks);
+  // Call again — should fail gracefully
+  const result = startRoom(db, room.id, banks);
+  assert.equal(result.success, false);
+  assert.equal(result.error, 'already_started');
+});
+
+test('getActiveRoomForUser returns null when no active room', () => {
+  const db = setup();
+  const result = getActiveRoomForUser(db, 1);
+  assert.equal(result, null);
+});
