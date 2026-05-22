@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS game_sessions (
   finished_at INTEGER,
   UNIQUE(room_id, user_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_game_sessions_user_id ON game_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_room_members_user_id  ON room_members(user_id);
 `;
 
 /**
@@ -75,7 +78,7 @@ export function getUser(db, telegramId) {
 /**
  * Inserts a new room and returns the full row.
  */
-export function insertRoom(db, { code, creatorId, language, hardMode }) {
+export function insertRoom(db, { code, creatorId, language = 'en', hardMode = false }) {
   const info = db.prepare(`
     INSERT INTO rooms (code, creator_id, language, hard_mode)
     VALUES (?, ?, ?, ?)
@@ -112,7 +115,8 @@ export function updateRoom(db, id, { status, word, startedAt, finishedAt } = {})
   if (fields.length === 0) return;
 
   values.push(id);
-  db.prepare(`UPDATE rooms SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+  const info = db.prepare(`UPDATE rooms SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+  if (info.changes === 0 && fields.length > 0) throw new Error(`Room not found: ${id}`);
 }
 
 /**
@@ -164,5 +168,6 @@ export function updateGameSession(db, id, { status, guesses, finishedAt } = {}) 
   if (fields.length === 0) return;
 
   values.push(id);
-  db.prepare(`UPDATE game_sessions SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+  const info = db.prepare(`UPDATE game_sessions SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+  if (info.changes === 0 && fields.length > 0) throw new Error(`Game session not found: ${id}`);
 }

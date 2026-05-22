@@ -6,9 +6,12 @@ function makeDb() {
   return createDb(':memory:');
 }
 
-test('createDb returns a database instance', () => {
+test('createDb returns a database instance with schema applied', () => {
   const db = makeDb();
-  assert.ok(db);
+  assert.doesNotThrow(() => db.prepare('SELECT * FROM users').all());
+  assert.doesNotThrow(() => db.prepare('SELECT * FROM rooms').all());
+  assert.doesNotThrow(() => db.prepare('SELECT * FROM room_members').all());
+  assert.doesNotThrow(() => db.prepare('SELECT * FROM game_sessions').all());
 });
 
 test('upsertUser creates and retrieves a user', () => {
