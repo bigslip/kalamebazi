@@ -87,3 +87,40 @@ test('processGuess returns lost status after 6 wrong guesses', async () => {
   const updated = getGameSession(db, room.id, 1);
   assert.equal(updated.status, 'lost');
 });
+
+test('processGuess enforces hard mode - must reuse correct letter', async () => {
+  const db = createDb(':memory:');
+  upsertUser(db, { telegramId: 1, username: 'a', firstName: 'A' });
+  const room = insertRoom(db, { code: 'HM1234', creatorId: 1, language: 'en', hardMode: true });
+  updateRoom(db, room.id, { status: 'playing', word: 'crane', startedAt: Date.now() });
+  const session = insertGameSession(db, { roomId: room.id, userId: 1 });
+
+  const banks = await loadWordBanks('en');
+  const validGuesses = buildValidGuessesSet(banks);
+
+  // First guess: 'trace' vs 'crane' — r, a, e are present; no correct positions
+  processGuess(db, session.id, 'trace', 'crane', validGuesses, true);
+
+  // Now try a guess that doesn't use 'r' - hard mode should reject
+  const result = processGuess(db, session.id, 'light', 'crane', validGuesses, true);
+  assert.ok(result.error);
+  assert.ok(result.error !== 'not_in_word_list');
+});
+
+test('processGuess returns game_already_over for finished session', async () => {
+  const db = createDb(':memory:');
+  upsertUser(db, { telegramId: 1, username: 'a', firstName: 'A' });
+  const room = insertRoom(db, { code: 'OV1234', creatorId: 1, language: 'en', hardMode: false });
+  updateRoom(db, room.id, { status: 'playing', word: 'crane', startedAt: Date.now() });
+  const session = insertGameSession(db, { roomId: room.id, userId: 1 });
+
+  const banks = await loadWordBanks('en');
+  const validGuesses = buildValidGuessesSet(banks);
+
+  // Win the game
+  processGuess(db, session.id, 'crane', 'crane', validGuesses, false);
+
+  // Try another guess on a won session
+  const result = processGuess(db, session.id, 'slate', 'crane', validGuesses, false);
+  assert.equal(result.error, 'game_already_over');
+});

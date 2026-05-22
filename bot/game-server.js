@@ -1,5 +1,5 @@
 import { WORD_BANKS as EN_WORD_BANKS } from '../src/words.js';
-import { scoreGuess } from '../src/game.js';
+import { scoreGuess, validateHardMode, ATTEMPT_LIMIT } from '../src/game.js';
 import { updateGameSession } from './db.js';
 
 /** @type {Record<string, object>} */
@@ -48,35 +48,6 @@ export function buildValidGuessesSet(wordBanks) {
   return new Set([...wordBanks['5'].solutions, ...wordBanks['5'].guesses]);
 }
 
-/**
- * Checks hard mode constraints: previously revealed correct and present letters must be reused.
- * @param {Array<{ word: string, result: string[] }>} previousGuesses
- * @param {string} guess
- * @returns {string|null} error string or null if no violation
- */
-function checkHardMode(previousGuesses, guess) {
-  for (const prev of previousGuesses) {
-    for (let i = 0; i < prev.result.length; i++) {
-      if (prev.result[i] === 'correct') {
-        const letter = prev.word[i];
-        if (guess[i] !== letter) {
-          return `must_use_${letter}_at_position_${i}`;
-        }
-      }
-    }
-
-    for (let i = 0; i < prev.result.length; i++) {
-      if (prev.result[i] === 'present') {
-        const letter = prev.word[i];
-        if (!guess.includes(letter)) {
-          return `must_include_${letter}`;
-        }
-      }
-    }
-  }
-
-  return null;
-}
 
 /**
  * Processes one guess for a game session.
@@ -90,6 +61,14 @@ function checkHardMode(previousGuesses, guess) {
  */
 export function processGuess(db, sessionId, guessWord, secretWord, validGuesses, hardMode) {
   const session = db.prepare('SELECT * FROM game_sessions WHERE id = ?').get(sessionId);
+  if (!session) throw new Error(`Session not found: ${sessionId}`);
+
+  if (session.status !== 'playing') {
+    return { error: 'game_already_over' };
+  }
+
+  guessWord = guessWord.toLowerCase();
+
   const guesses = JSON.parse(session.guesses);
 
   if (!validGuesses.has(guessWord)) {
@@ -97,9 +76,9 @@ export function processGuess(db, sessionId, guessWord, secretWord, validGuesses,
   }
 
   if (hardMode) {
-    const hardModeError = checkHardMode(guesses, guessWord);
-    if (hardModeError) {
-      return { error: hardModeError };
+    const hardError = validateHardMode({ guesses }, guessWord);
+    if (hardError) {
+      return { error: hardError.code, detail: hardError };
     }
   }
 
@@ -107,7 +86,7 @@ export function processGuess(db, sessionId, guessWord, secretWord, validGuesses,
   guesses.push({ word: guessWord, result });
 
   const won = result.every(r => r === 'correct');
-  const lost = !won && guesses.length >= 6;
+  const lost = !won && guesses.length >= ATTEMPT_LIMIT;
   const status = won ? 'won' : lost ? 'lost' : 'playing';
 
   updateGameSession(db, sessionId, {
