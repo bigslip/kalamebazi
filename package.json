@@ -9,11 +9,21 @@
     "test:bot": "node --test tests/bot/*.test.js",
     "start": "python3 -m http.server 4173",
     "bot": "node bot/index.js",
-    "bot:dev": "node --watch bot/index.js"
+    "bot:dev": "node --watch bot/index.js",
+    "build": "bash scripts/build.sh"
   },
   "dependencies": {
     "better-sqlite3": "^12.10.0",
     "dotenv": "^17.4.2",
     "telegraf": "^4.16.3"
+  },
+  "devDependencies": {
+    "@yao-pkg/pkg": "^6.19.0",
+    "esbuild": "^0.28.0"
+  },
+  "pkg": {
+    "assets": [
+      "node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+    ]
   }
 }
