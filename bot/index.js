@@ -20,15 +20,10 @@ const db = createDb(process.env.DATABASE_PATH ?? './wordly.db');
 const wordBanksCache = {};
 const validGuessesCache = {};
 
-wordBanksCache.en = await loadWordBanks('en');
-wordBanksCache.fa = await loadWordBanks('fa');
-validGuessesCache.en = buildValidGuessesSet(wordBanksCache.en);
-validGuessesCache.fa = buildValidGuessesSet(wordBanksCache.fa);
-
 // ── Bot instance ────────────────────────────────────────────────────────────
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
-const botInfo = await bot.telegram.getMe();
+let botInfo;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -437,8 +432,20 @@ bot.on('text', dmOnly, async (ctx) => {
 
 // ── Launch ───────────────────────────────────────────────────────────────────
 
-bot.launch();
-console.log('Wordly bot started.');
+async function main() {
+  wordBanksCache.en = await loadWordBanks('en');
+  wordBanksCache.fa = await loadWordBanks('fa');
+  validGuessesCache.en = buildValidGuessesSet(wordBanksCache.en);
+  validGuessesCache.fa = buildValidGuessesSet(wordBanksCache.fa);
+  botInfo = await bot.telegram.getMe();
+  bot.launch();
+  console.log('Wordly bot started.');
+}
+
+main().catch(err => {
+  console.error('Fatal error:', err);
+  process.exit(1);
+});
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
 process.once('SIGTERM', () => bot.stop('SIGTERM'));
